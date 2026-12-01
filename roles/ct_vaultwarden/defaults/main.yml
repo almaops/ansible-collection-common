@@ -1,0 +1,25 @@
+---
+# Templates
+ct_vaultwarden_template_env: "env.j2"
+ct_vaultwarden_template_compose: "compose.yml.j2"
+
+# Path settings
+ct_vaultwarden_path_root: "/srv/ct_vaultwarden"
+ct_vaultwarden_path_base: "{{ ct_vaultwarden_path_root }}/{{ ct_vaultwarden_ct_name }}"
+ct_vaultwarden_path_env: "{{ ct_vaultwarden_path_base }}/{{ ct_vaultwarden_ct_name }}.env"
+ct_vaultwarden_path_compose: "{{ ct_vaultwarden_path_base }}/docker-compose.yml"
+ct_vaultwarden_path_data: "{{ ct_vaultwarden_path_base }}/data"
+ct_vaultwarden_path_ct_data: "/data"
+
+# Container settings
+ct_vaultwarden_ct_name: "vaultwarden"
+ct_vaultwarden_ct_version: "1.37.5"
+ct_vaultwarden_ct_image: "vaultwarden/server:{{ ct_vaultwarden_ct_version }}"
+ct_vaultwarden_ct_restart_policy: "always"
+ct_vaultwarden_ct_ports:
+  - "127.0.0.1:8080:80"
+ct_vaultwarden_ct_volumes:
+  - "{{ ct_vaultwarden_path_data }}:{{ ct_vaultwarden_path_ct_data }}"
+ct_vaultwarden_ct_extra_hosts: []
+ct_vaultwarden_env_extra: {}
+...
