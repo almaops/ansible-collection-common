@@ -1,0 +1,32 @@
+[Unit]
+Description=Persistent SSH Tunnel (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ sshtun_user }}
+Group={{ sshtun_group }}
+EnvironmentFile=/etc/default/sshtun@%i
+ExecStart=/usr/bin/ssh -N -T \
+  -i {{ sshtun_home }}/.ssh/id_ed25519_%i \
+  -o UserKnownHostsFile={{ sshtun_home }}/.ssh/known_hosts \
+  -o StrictHostKeyChecking=yes \
+  -o ServerAliveInterval=15 \
+  -o ServerAliveCountMax=3 \
+  -o ExitOnForwardFailure=yes \
+  -o ConnectTimeout=10 \
+  -p ${REMOTE_PORT} \
+  ${FORWARD_ARGS} \
+  ${REMOTE_USER}@${REMOTE_HOST}
+Restart=always
+RestartSec=15
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

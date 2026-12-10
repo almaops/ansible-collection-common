@@ -1,0 +1,116 @@
+---
+- name: Ensure ssh-tunnel group exists
+  ansible.builtin.group:
+    name: "{{ sshtun_group }}"
+    system: true
+    state: present
+
+- name: Ensure restricted ssh-tunnel user exists
+  ansible.builtin.user:
+    name: "{{ sshtun_user }}"
+    group: "{{ sshtun_group }}"
+    home: "{{ sshtun_home }}"
+    shell: "/usr/sbin/nologin"
+    system: true
+    create_home: true
+    state: present
+
+- name: Ensure .ssh directory exists with strict permissions
+  ansible.builtin.file:
+    path: "{{ sshtun_home }}/.ssh"
+    state: directory
+    owner: "{{ sshtun_user }}"
+    group: "{{ sshtun_group }}"
+    mode: "0700"
+
+- name: Ensure known_hosts file exists
+  ansible.builtin.file:
+    path: "{{ sshtun_home }}/.ssh/known_hosts"
+    state: touch
+    owner: "{{ sshtun_user }}"
+    group: "{{ sshtun_group }}"
+    mode: "0600"
+    modification_time: preserve
+    access_time: preserve
+
+- name: Generate Ed25519 SSH key pair per tenant (if missing)
+  community.crypto.openssh_keypair:
+    path: "{{ sshtun_home }}/.ssh/id_ed25519_{{ item.name }}"
+    type: ed25519
+    comment: "{{ sshtun_user }}@{{ inventory_hostname }}-{{ item.name }}"
+    owner: "{{ sshtun_user }}"
+    group: "{{ sshtun_group }}"
+    mode: "0600"
+    state: present
+  loop: "{{ sshtun_tenants }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: ssh_tunnel_keys
+
+- name: Display generated public keys for jumphost authorization
+  ansible.builtin.debug:
+    msg: "Tenant [{{ item.item.name }}] Public Key: {{ item.public_key }}"
+  loop: "{{ ssh_tunnel_keys.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.public_key is defined
+
+- name: Check if remote host fingerprint is already in known_hosts
+  ansible.builtin.command:
+    cmd: >
+      ssh-keygen -F
+      {{ ('[' ~ item.remote_host ~ ']:' ~ (item.remote_port | default(22)))
+         if (item.remote_port | default(22) | int != 22)
+         else item.remote_host }}
+      -f {{ sshtun_home }}/.ssh/known_hosts
+  register: known_hosts_check
+  changed_when: false
+  failed_when: false
+  loop: "{{ sshtun_tenants }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Scan and store remote host SSH fingerprint on first run
+  ansible.builtin.shell:
+    cmd: >
+      ssh-keyscan -T 10 -p {{ item.item.remote_port | default(22) }}
+      {{ item.item.remote_host }} >> {{ sshtun_home }}/.ssh/known_hosts
+  become: true
+  become_user: "{{ sshtun_user }}"
+  when: item.rc != 0
+  loop: "{{ known_hosts_check.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Deploy templated systemd unit file
+  ansible.builtin.template:
+    src: "service.j2"
+    dest: "/etc/systemd/system/sshtun@.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Deploy per-tenant environment files
+  ansible.builtin.template:
+    src: "env.j2"
+    dest: "/etc/default/sshtun@{{ item.name }}"
+    owner: root
+    group: "{{ sshtun_group }}"
+    mode: "0640"
+  loop: "{{ sshtun_tenants }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: tenant_env_files
+
+- name: Flush handlers before starting services
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start/restart tenant tunnel services
+  ansible.builtin.systemd:
+    name: "sshtun@{{ item.item.name }}.service"
+    enabled: "{{ item.item.enabled | default(true) }}"
+    state: "{{ 'restarted' if item.changed else ('started' if (item.item.enabled | default(true)) else 'stopped') }}"
+  loop: "{{ tenant_env_files.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
